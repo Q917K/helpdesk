@@ -1,188 +1,241 @@
-# Chapitre 10 : Chat assistant et escalade en ticket
+# Chapitre 10 : Le chat et la création de ticket (escalade)
 
-## Objectif
+## Ce qu'on va faire (en mots simples)
 
-Une page de chat où l'utilisateur discute avec l'agent n8n. L'historique est conservé en base, et si l'IA ne sait pas répondre, un bouton **« Créer un ticket »** reprend la conversation.
+On assemble tout : une **page de chat** où l'utilisateur tape une question, et la réponse de l'agent apparaît **sans recharger la page**. Si l'agent dit « je ne sais pas » (`escalate: true`), on affiche un bouton **« Créer un ticket »** qui ouvre le formulaire de ticket **déjà pré-rempli** avec la question.
 
-## Concepts
+Ce qui se passe quand l'utilisateur envoie un message :
 
-- **Endpoint JSON** : une vue qui reçoit du JSON et renvoie du JSON (appelée par `fetch` en JavaScript).
-- **CSRF** : une requête POST en JavaScript doit envoyer le jeton CSRF dans un en-tête.
-- **Dégradation douce** : si n8n est en panne, l'utilisateur voit un message clair et peut créer un ticket quand même.
-- **Limitation de débit** : chaque message coûte (modèle de langage), donc on limite.
+```
+Navigateur ──(JSON)──▶ Django /assistant/ask/
+                          1. vérifie que tu es connecté, limite le débit
+                          2. cherche dans la FAQ (search_faq)
+                          3. appelle n8n (ask_agent)
+                          4. enregistre les messages en base
+Navigateur ◀──(JSON)──── { reply, escalate, ticket_url }
+```
+
+## Les notions
+
+### Le JavaScript du navigateur : `fetch`
+Pour envoyer un message **sans recharger la page**, un petit JavaScript appelle ton serveur avec `fetch(...)`, reçoit du JSON, puis **modifie la page**. C'est ce qui donne l'effet « chat ».
+
+### Une vue qui renvoie du JSON
+Au lieu d'une page HTML, la vue renvoie `JsonResponse({...})`. C'est ce que le JavaScript sait lire.
+
+### Le jeton CSRF avec `fetch`
+Un formulaire normal contient `{% csrf_token %}`. Avec `fetch`, tu envoies le jeton **dans un en-tête** : `X-CSRFToken`. Sans lui, Django refuse la requête (403).
+
+### La limite de débit (*rate limit*)
+Chaque appel à n8n **coûte de l'argent** (IA). Sans limite, un utilisateur malveillant peut en envoyer des milliers. On limite ici à **10 messages par minute et par utilisateur**, avec le cache de Django.
+
+### Affichage sûr : `textContent`
+Pour afficher un message, utilise `textContent` et **jamais `innerHTML`**. Avec `innerHTML`, un texte contenant `<script>` pourrait s'exécuter (faille **XSS**).
+
+### Pré-remplir un formulaire
+On passe la question dans l'adresse : `/tickets/new/?title=...&description=...`. Tu as déjà préparé `get_initial` au chapitre 06.
 
 ## Étapes
 
-```powershell
-git switch -c feature/ch10-chat
-```
+1. **Branche** : `git switch -c feature/ch10-chat`
+2. **Écrire la vue `ask`** (JSON) et la vue `chat` (page).
+3. **URLs** de l'app `assistant`, branchement dans `config/urls.py`.
+4. **Template `chat.html`** avec le JavaScript.
+5. **Tester** avec une question couverte par la FAQ, puis une question absente.
+6. **Tester les pannes** : mauvaise URL n8n → message poli + bouton « Créer un ticket ».
 
-### 1. L'endpoint (`assistant/views.py`)
+## Comment savoir que ça marche
+
+- Une question de la FAQ obtient une réponse, sans rechargement
+- Une question hors FAQ → réponse « je ne sais pas » **et** bouton « Créer un ticket »
+- Le bouton ouvre le formulaire avec le **titre et la description déjà remplis**
+- 11 messages en moins d'une minute → le 11e est refusé (429)
+- n8n coupé → message d'excuse, **pas d'erreur 500**
+
+## À toi de jouer
+
+Au rechargement de la page, l'historique de la conversation disparaît. Les messages sont déjà en base (`ChatMessage`) : charge-les dans la vue `chat` et affiche-les au démarrage.
+
+## Le code
+
+### `assistant/views.py`
 
 ```python
 import json
-from datetime import timedelta
+
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.http import JsonResponse
 from django.shortcuts import render
-from django.utils import timezone
+from django.urls import reverse
 from django.views.decorators.http import require_POST
-from .models import ChatSession, ChatMessage
-from .services.n8n import ask_agent, N8nError
-from faq.services import search_faq
+from urllib.parse import urlencode
 
-MAX_PER_MINUTE = 10
+from faq.services import search_faq
+from .models import ChatMessage, ChatSession
+from .services.n8n import N8nError, ask_agent
+
+RATE_LIMIT = 10          # messages
+RATE_WINDOW = 60         # par minute
+
 
 @login_required
-def chat_page(request):
-    session = ChatSession.objects.create(user=request.user)
+def chat(request):
+    session, _ = ChatSession.objects.get_or_create(user=request.user)
     return render(request, "assistant/chat.html", {"session_id": session.id})
+
 
 @login_required
 @require_POST
 def ask(request):
+    key = f"chat-rate-{request.user.pk}"
+    count = cache.get(key, 0)
+    if count >= RATE_LIMIT:
+        return JsonResponse({"error": "Trop de messages, patientez une minute."}, status=429)
+    cache.set(key, count + 1, RATE_WINDOW)
+
     try:
-        body = json.loads(request.body or "{}")
-    except json.JSONDecodeError:
-        return JsonResponse({"error": "JSON invalide"}, status=400)
+        data = json.loads(request.body)
+        message = str(data.get("message", "")).strip()
+    except (ValueError, AttributeError):
+        return JsonResponse({"error": "Requête invalide."}, status=400)
 
-    message = (body.get("message") or "").strip()[:1000]
-    if not message:
-        return JsonResponse({"error": "Message vide"}, status=400)
+    if not message or len(message) > 2000:
+        return JsonResponse({"error": "Message vide ou trop long."}, status=400)
 
-    # la session doit appartenir à l'utilisateur connecté
-    try:
-        session = ChatSession.objects.get(pk=body.get("session_id"), user=request.user)
-    except (ChatSession.DoesNotExist, ValueError):
-        return JsonResponse({"error": "Session inconnue"}, status=404)
-
-    recent = ChatMessage.objects.filter(
-        session__user=request.user, sender="user",
-        created_at__gte=timezone.now() - timedelta(minutes=1)).count()
-    if recent >= MAX_PER_MINUTE:
-        return JsonResponse({"error": "Trop de messages, patiente un instant."}, status=429)
-
+    session, _ = ChatSession.objects.get_or_create(user=request.user)
     ChatMessage.objects.create(session=session, sender="user", content=message)
-    faq = [{"question": e.question, "answer": e.answer} for e in search_faq(message, 3)]
+
+    faq_context = [
+        {"question": e.question, "answer": e.answer} for e in search_faq(message, limit=5)
+    ]
 
     try:
-        result = ask_agent(session_id=session.id, message=message, user=request.user, faq_context=faq)
+        result = ask_agent(
+            session_id=session.id, message=message,
+            user=request.user, faq_context=faq_context,
+        )
     except N8nError:
-        result = {"reply": "L'assistant est indisponible. Tu peux créer un ticket pour qu'un agent te réponde.",
-                  "escalate": True}
+        result = {
+            "reply": "Je ne peux pas répondre pour le moment. Vous pouvez créer un ticket.",
+            "escalate": True,
+        }
 
-    ChatMessage.objects.create(session=session, sender="ai", content=result["reply"])
-    return JsonResponse(result)
+    ChatMessage.objects.create(session=session, sender="bot", content=result["reply"])
+
+    ticket_url = None
+    if result["escalate"]:
+        query = urlencode({"title": message[:100], "description": message})
+        ticket_url = reverse("ticket_create") + "?" + query
+
+    return JsonResponse({"reply": result["reply"], "escalate": result["escalate"], "ticket_url": ticket_url})
 ```
 
-Points importants :
+*Explication :*
+- `get_or_create` : « récupère la session de cet utilisateur, ou crée-la si elle n'existe pas ». Le `_` ignore le 2e élément qu'il renvoie (créée ou non).
+- **Limite de débit** : le cache compte les messages sur 60 secondes ; au-delà de 10, on répond **429**.
+- `json.loads(request.body)` lit le JSON envoyé par le navigateur ; si c'est invalide → **400**.
+- On **valide** le message (non vide, 2000 caractères max) avant tout appel payant.
+- `search_faq` + `ask_agent` : les deux briques des chapitres 07 et 09.
+- `except N8nError` : en cas de panne, on **fabrique** une réponse de secours avec `escalate: True` : le visiteur n'est jamais bloqué.
+- `urlencode(...)` : encode proprement les caractères spéciaux pour les mettre dans une adresse.
 
-- `get(pk=..., user=request.user)` : impossible d'écrire dans la conversation d'un autre
-- le message est tronqué à 1000 caractères
-- en cas d'échec, `escalate: True` pousse vers le ticket
+*À savoir :* le cache par défaut de Django est **en mémoire**, par processus. Suffisant en développement ; en production avec plusieurs processus, utilise un cache partagé (Redis, par exemple).
 
-### 2. URL (`assistant/urls.py`)
+### `assistant/urls.py`
 
 ```python
 from django.urls import path
 from . import views
 
 urlpatterns = [
-    path("", views.chat_page, name="chat"),
+    path("", views.chat, name="chat"),
     path("ask/", views.ask, name="chat_ask"),
 ]
 ```
 
-Dans `config/urls.py` : `path("assistant/", include("assistant.urls"))`. Ajoute un lien « Assistant » dans `base.html`.
+Dans `config/urls.py` : `path("assistant/", include("assistant.urls")),`
 
-### 3. La page (`templates/assistant/chat.html`)
+### `templates/assistant/chat.html`
 
 ```html
 {% extends "base.html" %}
 {% block content %}
-<h1>Assistant</h1>
-<div id="log" class="border rounded p-3 mb-3" style="height:350px; overflow:auto"></div>
-<form id="form" class="d-flex gap-2">
-  <input id="msg" class="form-control" maxlength="1000" autocomplete="off" placeholder="Pose ta question…">
+<h1 class="h4 mb-3">Assistant</h1>
+<div id="messages" class="card card-body mb-3" style="min-height:300px; max-height:60vh; overflow:auto"></div>
+<form id="chat-form" class="d-flex gap-2">
+  <input id="chat-input" class="form-control" autocomplete="off" placeholder="Votre question..." required maxlength="2000">
   <button class="btn btn-primary">Envoyer</button>
 </form>
-<div id="escalate" class="mt-3" hidden>
-  <a id="ticketLink" class="btn btn-outline-danger">Créer un ticket avec cette conversation</a>
-</div>
 
 <script>
-const SESSION_ID = "{{ session_id }}";
-const CSRF = "{{ csrf_token }}";
-const log = document.getElementById("log");
-let transcript = [];
+  const messages = document.getElementById("messages");
+  const form = document.getElementById("chat-form");
+  const input = document.getElementById("chat-input");
 
-function add(who, text) {
-  const p = document.createElement("p");
-  p.className = who === "user" ? "text-end" : "";
-  p.textContent = text;                 // textContent : jamais innerHTML (anti-XSS)
-  log.appendChild(p); log.scrollTop = log.scrollHeight;
-  transcript.push((who === "user" ? "Moi : " : "Assistant : ") + text);
-}
-
-document.getElementById("form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const input = document.getElementById("msg");
-  const message = input.value.trim(); if (!message) return;
-  input.value = ""; add("user", message);
-
-  const r = await fetch("{% url 'chat_ask' %}", {
-    method: "POST",
-    headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
-    body: JSON.stringify({session_id: SESSION_ID, message})
-  });
-  const data = await r.json();
-  add("ai", data.reply || data.error || "Erreur");
-  if (data.escalate) {
-    const q = new URLSearchParams({title: message.slice(0, 80), description: transcript.join("\n")});
-    const link = document.getElementById("ticketLink");
-    link.href = "{% url 'ticket_create' %}?" + q;
-    document.getElementById("escalate").hidden = false;
+  function getCookie(name) {
+    const m = document.cookie.match("(^|;)\\s*" + name + "=([^;]+)");
+    return m ? decodeURIComponent(m[2]) : "";
   }
-});
+
+  function addBubble(text, who) {
+    const div = document.createElement("div");
+    div.className = "mb-2 " + (who === "user" ? "text-end" : "");
+    const span = document.createElement("span");
+    span.className = "d-inline-block p-2 rounded " + (who === "user" ? "bg-primary text-white" : "bg-light border");
+    span.textContent = text;           // textContent : jamais innerHTML
+    div.appendChild(span);
+    messages.appendChild(div);
+    messages.scrollTop = messages.scrollHeight;
+    return div;
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    addBubble(text, "user");
+    input.value = "";
+    const waiting = addBubble("...", "bot");
+
+    try {
+      const r = await fetch("{% url 'chat_ask' %}", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken") },
+        body: JSON.stringify({ message: text }),
+      });
+      const data = await r.json();
+      waiting.remove();
+      if (!r.ok) { addBubble(data.error || "Erreur.", "bot"); return; }
+      addBubble(data.reply, "bot");
+      if (data.escalate && data.ticket_url) {
+        const a = document.createElement("a");
+        a.href = data.ticket_url;
+        a.className = "btn btn-sm btn-outline-primary mb-2";
+        a.textContent = "Créer un ticket";
+        messages.appendChild(a);
+      }
+    } catch (err) {
+      waiting.remove();
+      addBubble("Erreur de connexion.", "bot");
+    }
+  });
 </script>
 {% endblock %}
 ```
 
-Remarque : `p.textContent = text` (pas `innerHTML`) : si l'IA ou l'utilisateur écrit du HTML/JavaScript, il s'affiche comme du texte et ne s'exécute pas.
-
-### 4. Pré-remplir le ticket (`tickets/views.py`)
-
-Dans `TicketCreateView` :
-
-```python
-def get_initial(self):
-    return {
-        "title": self.request.GET.get("title", "")[:200],
-        "description": self.request.GET.get("description", "")[:5000],
-    }
-```
-
-L'utilisateur relit et valide : **c'est lui qui crée le ticket**, pas l'IA.
-
-### 5. Voir les conversations dans l'admin (`assistant/admin.py`)
-
-Enregistre `ChatSession` avec un `TabularInline` de `ChatMessage` (même principe que les leçons au chapitre 3 du cours IBM) : utile pour auditer ce que dit l'IA.
-
-## Points de contrôle
-
-- [ ] Tu envoies un message, la réponse de l'agent s'affiche
-- [ ] Question hors FAQ → le bouton « Créer un ticket » apparaît et pré-remplit le formulaire
-- [ ] Coupe le workflow n8n (désactive-le) : le chat affiche le message de secours, pas une erreur 500
-- [ ] Les messages sont visibles dans l'admin
-
-## À toi de jouer
-
-1. Affiche un indicateur « … » pendant l'attente de la réponse, et désactive le bouton Envoyer.
-2. Ajoute des boutons 👍 / 👎 sur chaque réponse de l'IA : nouveau champ `rating` sur `ChatMessage` + endpoint. Utile pour améliorer la FAQ.
-3. Dans l'admin, crée une action « Transformer cette conversation en ticket ».
+*Explication :*
+- `getCookie("csrftoken")` : lit le jeton CSRF que Django a déposé dans un cookie, pour l'envoyer dans l'en-tête.
+- `e.preventDefault()` : empêche le rechargement normal de la page.
+- `async / await` : permet d'**attendre** la réponse du serveur sans bloquer la page.
+- `waiting` : une bulle « ... » affichée pendant l'attente, retirée à l'arrivée de la réponse.
+- Si `data.escalate` est vrai, on ajoute un lien « Créer un ticket » vers l'adresse pré-remplie.
+- `JSON.stringify` : transforme l'objet JavaScript en texte JSON.
 
 ## Commit
 
-```
-feat: chat assistant relié à n8n avec escalade vers un ticket
+```powershell
+git add .
+git commit -m "feat: chat assistant avec escalade vers un ticket pré-rempli"
+git push -u origin feature/ch10-chat
 ```
