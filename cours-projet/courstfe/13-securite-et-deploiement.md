@@ -1,123 +1,146 @@
-# Chapitre 13 : Sécurité et déploiement
+# Chapitre 13 : Sécurité et mise en ligne
 
-## Objectif
+## Ce qu'on va faire (en mots simples)
 
-Rendre l'app prête pour internet : réglages de production, fichiers statiques, serveur d'application, secrets, hébergement.
+Sur ton PC, personne d'autre n'accède à ton site. En ligne, **tout le monde** peut essayer. Ce chapitre fait deux choses :
 
-## Concepts
+1. **Durcir** l'app : régler Django pour qu'il soit sûr en production
+2. **Préparer le déploiement** : choisir où l'héberger et ce qu'il faut ajouter
 
-- `runserver` est un serveur de **développement**. En production, on utilise un serveur WSGI (**Gunicorn**) derrière HTTPS (chapitre 4 du cours IBM).
-- `DEBUG=1` en production est une faille : il affiche le code et les réglages à l'écran.
-- **Défense en profondeur** : cookies sécurisés, HTTPS, secrets hors du code, droits minimaux, sauvegardes.
+## La check-list sécurité (ce que Django te fait gratuitement et ce que tu dois régler)
+
+| Sujet | Protection | Ce que tu dois faire |
+|---|---|---|
+| Mots de passe | Chiffrés (hachés) par Django | Rien |
+| Injection SQL | L'ORM paramètre les requêtes | **Ne jamais** construire du SQL avec des f-strings |
+| XSS | Les templates échappent le HTML | **Ne jamais** utiliser `\|safe` ni `innerHTML` avec du contenu utilisateur |
+| CSRF | Jeton dans chaque formulaire | Garder `{% csrf_token %}` partout |
+| Secrets | — | `.env` jamais sur GitHub ; clé différente en production |
+| `DEBUG` | — | **`False` en production** |
+| Cookies | — | Les marquer « sécurisés » (HTTPS seulement) |
+| Droits | — | Vérifier **côté serveur** (déjà fait au chapitre 06) |
+
+## Les notions
+
+- **`DEBUG=False`** : en production, une erreur affiche une page neutre. Avec `True`, n'importe qui lirait ton code et tes réglages dans la page d'erreur.
+- **`ALLOWED_HOSTS`** : la liste des noms de domaine acceptés par le site.
+- **HTTPS** : connexion chiffrée (le cadenas du navigateur). **Obligatoire** dès qu'il y a des mots de passe.
+- **Fichiers statiques** : CSS/JS/images. En production, Django ne les sert pas lui-même : on utilise **WhiteNoise**.
+- **Gunicorn** : un vrai **serveur d'application** pour Django. `runserver` n'est fait que pour le développement.
+- **Variables d'environnement** : en production, elles se règlent dans le tableau de bord de l'hébergeur, pas dans un fichier.
 
 ## Étapes
 
+1. **Branche** : `git switch -c feature/ch13-prod`
+2. **Installer** `whitenoise` et `gunicorn`, régénérer `requirements.txt`.
+3. **Adapter `settings.py`** (réglages de production activés quand `DEBUG` est faux).
+4. **Lancer le contrôle de Django** : `python manage.py check --deploy`.
+5. **Choisir l'hébergement** (voir les options).
+6. **Déployer**, régler les variables d'environnement, lancer `migrate`.
+7. **Tester en ligne** : inscription, ticket, chat.
+
+## Les options d'hébergement (arbitrage)
+
+| Option | Avantages | Inconvénients | Difficulté |
+|---|---|---|---|
+| **PaaS** (Render, Railway, Fly.io…) | Tu pousses le code, ils s'occupent du serveur, HTTPS inclus, base PostgreSQL à un clic | Un peu plus cher à l'usage, dépend du fournisseur | ⭐ **la plus simple** |
+| **VPS + Docker** (Hetzner, OVH…) | Peu cher, contrôle total, même Docker que chez toi (tu peux y mettre n8n aussi) | Tu gères les mises à jour, la sécurité, HTTPS, sauvegardes | ⭐⭐⭐ |
+
+**Ma recommandation :** commence par un **PaaS** pour mettre le site en ligne rapidement. Le VPS prend son sens quand tu héberges aussi n8n en local (chapitre 14).
+
+*Je ne connais pas les prix actuels de ces services : vérifie-les sur leurs sites.*
+
+## Comment savoir que ça marche
+
+- `python manage.py check --deploy` ne signale plus d'avertissement important
+- En ligne, `http://` redirige automatiquement vers `https://`
+- Une erreur volontaire (adresse inexistante) affiche une page neutre, **sans** détails techniques
+- Le style (Bootstrap) et l'admin s'affichent correctement
+- Le chat fonctionne avec l'URL de **production** n8n
+
+## À toi de jouer
+
+Lance `python manage.py check --deploy` **avant** d'avoir modifié `settings.py` : note les avertissements. Corrige-les un par un et relance jusqu'à ce que la liste soit vide ou comprise.
+
+## Le code
+
+### Installer
+
 ```powershell
-git switch -c feature/ch13-production
+python -m pip install whitenoise gunicorn
+python -m pip freeze | Out-File -Encoding utf8 requirements.txt
 ```
 
-### 1. Réglages de production (`settings.py`)
+### `config/settings.py` : réglages de production
 
 ```python
-CSRF_TRUSTED_ORIGINS = [o for o in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o]
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",   # juste après SecurityMiddleware
+    # ... les autres middlewares inchangés ...
+]
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 if not DEBUG:
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")   # derrière un proxy HTTPS
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
-    SECURE_HSTS_SECONDS = 3600          # commence petit ; augmente quand tout est stable
-    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_HSTS_SECONDS = 3600
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    CSRF_TRUSTED_ORIGINS = [
+        o for o in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o
+    ]
 ```
 
-Dans `.env` de production : `DJANGO_ALLOWED_HOSTS=helpdesk.exemple.be`, `DJANGO_CSRF_TRUSTED_ORIGINS=https://helpdesk.exemple.be`.
+*Explication :*
+- **WhiteNoise** sert les fichiers CSS/JS depuis Django en production.
+- `STATIC_ROOT` : le dossier où `collectstatic` rassemble tous les fichiers statiques (il est déjà dans ton `.gitignore`).
+- `if not DEBUG:` : ces réglages ne s'appliquent **qu'en production**, sinon ton serveur local se mettrait à exiger du HTTPS.
+- `SECURE_SSL_REDIRECT` : redirige `http` vers `https`.
+- `SESSION_COOKIE_SECURE` / `CSRF_COOKIE_SECURE` : les cookies ne voyagent qu'en HTTPS.
+- `SECURE_HSTS_SECONDS` : dit au navigateur « n'utilise que HTTPS avec ce site ». **Commence bas (3600 = 1 heure)** : si tu te trompes, c'est difficile à annuler. Augmente-le plus tard.
+- `SECURE_PROXY_SSL_HEADER` : l'hébergeur termine le HTTPS en amont ; cette ligne dit à Django de lui faire confiance pour savoir que la connexion d'origine était sécurisée.
+- `CSRF_TRUSTED_ORIGINS` : l'adresse complète de ton site (ex. `https://monsite.onrender.com`) à mettre dans la variable d'environnement.
 
-### 2. Fichiers statiques avec WhiteNoise et Gunicorn
+### Commande de démarrage en production
 
-```powershell
-pip install gunicorn whitenoise
-pip freeze > requirements.txt
+```
+gunicorn config.wsgi:application
 ```
 
-```python
-# settings.py
-MIDDLEWARE = [
-    "django.middleware.security.SecurityMiddleware",
-    "whitenoise.middleware.WhiteNoiseMiddleware",     # juste après SecurityMiddleware
-    # ... le reste ...
-]
-STATIC_URL = "static/"
-STATIC_ROOT = BASE_DIR / "staticfiles"
-```
+*Explication :* « lance l'application définie dans `config/wsgi.py` ». C'est la **commande de démarrage** à donner à l'hébergeur.
 
-```powershell
+### Commandes à lancer à chaque déploiement
+
+```
 python manage.py collectstatic --noinput
+python manage.py migrate
 ```
 
-Commande de démarrage sur le serveur (Linux) : `gunicorn config.wsgi:application --bind 0.0.0.0:8000`
-(Gunicorn ne tourne pas sous Windows : ce n'est pas un problème, il sert sur le serveur.)
+### Variables d'environnement à régler chez l'hébergeur
 
-### 3. Auditer avec Django
+```
+DJANGO_SECRET_KEY=<nouvelle clé, différente de celle de ton PC>
+DJANGO_DEBUG=0
+DJANGO_ALLOWED_HOSTS=monsite.onrender.com
+DJANGO_CSRF_TRUSTED_ORIGINS=https://monsite.onrender.com
+DATABASE_URL=<fournie par l'hébergeur>
+N8N_WEBHOOK_URL=<URL de production>
+N8N_API_KEY=<clé>
+```
+
+### Le contrôle final
 
 ```powershell
 python manage.py check --deploy
 ```
 
-Lis chaque avertissement et corrige. Lance-le avec `DJANGO_DEBUG=0` pour avoir un résultat réaliste.
-
-### 4. Checklist sécurité propre à ce projet
-
-| Risque | Mesure |
-|---|---|
-| Fuite de secrets | `.env` hors Git ; secrets de déploiement dans GitHub Secrets ou dans l'hébergeur |
-| Accès aux tickets d'autrui | Filtrage dans `get_queryset` + tests (chapitre 12) |
-| XSS dans le chat | `textContent` côté JS, auto-échappement des templates Django |
-| Injection SQL | ORM uniquement ; pas de SQL concaténé à la main |
-| Webhook n8n ouvert | Header Auth obligatoire ; URL jamais publique dans le front |
-| Coût de l'IA | Limite de messages par minute (chapitre 10), longueur du message limitée |
-| Prompt injection | L'agent n'a **aucun outil dangereux** ; Django décide des actions |
-| Brute force sur la connexion | Envisage `django-axes` ou un limiteur au niveau du proxy |
-| Admin exposé | Change l'URL `/admin/`, ou restreins par IP / VPN |
-| Perte de données | Sauvegardes `pg_dump` régulières, **testées** |
-
-### 5. Choisir l'hébergement
-
-| Option | Pour | Contre |
-|---|---|---|
-| **PaaS** (Render, Railway, Fly.io…) | Déploiement simple depuis GitHub, HTTPS inclus, base gérée | Coût selon l'usage, moins de contrôle |
-| **VPS + Docker** | Contrôle total, tout au même endroit (Django, PostgreSQL, n8n) | Tu administres le serveur (mises à jour, sauvegardes, sécurité) |
-| **Cloud « conteneurs »** (ex. IBM Code Engine vu au cours) | Évolutif, adapté à l'entreprise | Plus de concepts à apprendre |
-
-Conseil pour un projet de fin d'études : **PaaS d'abord** pour avoir une démo en ligne rapidement ; VPS si tu veux héberger n8n toi-même au même endroit. Compare les offres et prix actuels avant de choisir : ils changent.
-
-### 6. Déploiement automatique depuis GitHub
-
-La plupart des PaaS se branchent sur le dépôt : un push sur `main` (qui a passé la CI) redéploie. Les variables du `.env` se saisissent dans l'interface de l'hébergeur. Ordre classique des commandes à chaque déploiement : `pip install -r requirements.txt` → `collectstatic` → `migrate` → démarrage de Gunicorn.
-
-### 7. Créer le premier compte admin en production
-
-```powershell
-python manage.py createsuperuser
-```
-
-(via la console de l'hébergeur). Utilise un mot de passe long, unique, dans ton gestionnaire de mots de passe.
-
-## Points de contrôle
-
-- [ ] `python manage.py check --deploy` sans avertissement bloquant
-- [ ] L'app s'ouvre en HTTPS avec les styles (statiques OK)
-- [ ] Connexion, création de ticket et assistant fonctionnent en ligne
-- [ ] `DEBUG` est à `0` : une erreur affiche une page générique, pas le code
-
-## À toi de jouer
-
-1. Mets en place une page `404.html` et `500.html` personnalisées.
-2. Ajoute un `LOGGING` dans `settings.py` qui écrit les erreurs sur la sortie standard (les PaaS les collectent).
-3. Déploie une version de test, puis relis ton tableau de risques : lesquels restent à traiter ?
-
 ## Commit
 
-```
-feat: réglages de production, Gunicorn, WhiteNoise
-docs: checklist de sécurité et d'hébergement
+```powershell
+git add .
+git commit -m "chore: réglages de production (WhiteNoise, Gunicorn, cookies sécurisés)"
+git push -u origin feature/ch13-prod
 ```
