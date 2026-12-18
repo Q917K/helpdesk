@@ -1,92 +1,63 @@
-# Chapitre 01 : Environnement VS Code et Python
+# Chapitre 01 : Environnement (Python, venv, VS Code) — ✅ fait
 
-## Objectif
+## Ce que tu as fait, en mots simples
 
-Avoir un poste prêt : Python, Git, VS Code configuré, un dossier de projet avec un environnement virtuel.
+Tu as préparé ton **atelier** : Python installé, un **environnement virtuel** (`.venv`) et VS Code réglé pour l'utiliser.
 
-## Concepts
+## Pourquoi un environnement virtuel ?
 
-- **Environnement virtuel (venv)** : une copie isolée de Python pour ce projet. Les paquets installés ici n'affectent pas le reste de ta machine.
-- **requirements.txt** : la liste des paquets du projet, pour que n'importe qui (ou GitHub Actions) puisse les réinstaller.
+Imagine que Python est une boîte à outils partagée par tous tes projets. Si un projet a besoin de la version 5 d'un outil et un autre de la version 6, ça se bat. Le **venv** est **une boîte à outils personnelle pour ce projet seul** : ce que tu y installes ne touche pas le reste de ton PC.
 
-## Étapes
+Conséquence : **à chaque fois que tu ouvres un terminal, vérifie que `(.venv)` apparaît** au début de la ligne. Sinon, tu travailles avec la boîte globale, et c'est exactement ce qui t'a causé des soucis pendant l'installation.
 
-### 1. Vérifier les outils (PowerShell)
+## Les 3 règles à retenir
 
-```powershell
-py --version        # Python 3.12 ou plus
-git --version
-code --version
-```
+1. **Toujours** `(.venv)` visible avant de lancer une commande Python.
+2. Installer avec **`python -m pip install ...`** (et jamais juste `pip install`) : ça garantit qu'on utilise le pip **du venv**.
+3. Ne jamais interrompre (`Ctrl+C`) une installation ou la création du venv : ça laisse des fichiers à moitié installés.
 
-Il manque quelque chose ? Python : python.org (cocher « Add to PATH »). Git : git-scm.com. 
+## Pour vérifier que tout va bien
 
-### 2. Créer le dossier du projet
-
-Choisis un dossier **hors** de `G:\cours-projet\courstfe` (ce dossier contient les cours, pas ton code) :
+Dans le terminal de VS Code, dossier `E:\projets\helpdesk` :
 
 ```powershell
-mkdir G:\projets\helpdesk
-cd G:\projets\helpdesk
-code .
+.venv\Scripts\Activate.ps1      # active le venv (si (.venv) n'est pas déjà affiché)
+python -m pip list              # liste les paquets du venv
+python -m django --version      # doit afficher une version de Django
 ```
 
-### 3. Créer et activer le venv
+`pip list` dans le venv doit montrer **peu** de paquets (Django, python-dotenv, requests et leurs dépendances), pas des dizaines.
 
-Dans le terminal de VS Code (Ctrl+ù ou Terminal > Nouveau terminal) :
+## Un point à corriger dans ton projet
 
-```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-```
+Ton `requirements.txt` fait plus de 5 000 caractères et contient des paquets sans rapport avec le projet (autogen, fastapi, anthropic, azure…). Cela veut dire qu'il a été généré avec ton **Python global** et non avec le venv. On le corrige au chapitre 03.
 
-Si PowerShell refuse (« l'exécution de scripts est désactivée ») :
+## Extensions VS Code utiles
 
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-```
-
-Le terminal affiche `(.venv)` au début de la ligne : c'est bon.
-
-### 4. Dire à VS Code d'utiliser ce venv
-
-`Ctrl+Shift+P` → **Python: Select Interpreter** → choisis celui dans `.venv`.
-
-### 5. Extensions VS Code utiles
-
-| Extension | Pourquoi |
+| Extension | À quoi elle sert |
 |---|---|
-| Python + Pylance | Autocomplétion, erreurs, débogage |
-| Django (Baptiste Darthenay) | Coloration des templates `{% %}` |
-| GitHub Pull Requests | Gérer PR et issues sans quitter VS Code |
+| Python (Microsoft) | Comprendre ton code, l'exécuter, le déboguer |
+| Django | Colorer les templates HTML Django |
 | SQLite Viewer | Ouvrir `db.sqlite3` et voir les tables |
-| Thunder Client (ou REST Client) | Tester les URL et webhooks à la main |
-| Docker (plus tard, chapitre 11 et 14) | Gérer les conteneurs |
+| GitHub Pull Requests | Gérer tes Pull Requests dans VS Code |
+| Thunder Client | Tester des adresses web et des webhooks |
 
-### 6. Réglages recommandés (`.vscode/settings.json`)
+## Si VS Code ne trouve pas ton venv
+
+1. `Ctrl+Shift+P` → **Python: Select Interpreter**
+2. Choisis celui dont le chemin finit par `.venv\Scripts\python.exe`
+3. Dans VS Code, accepte « Trust this folder » (sinon les extensions sont bridées)
+
+## Code à garder : réglages VS Code
+
+Ton fichier `.vscode/settings.json` existe déjà. Tu peux t'assurer qu'il contient :
 
 ```json
 {
   "python.defaultInterpreterPath": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
-  "editor.formatOnSave": true,
-  "files.eol": "\n",
-  "[django-html]": { "editor.tabSize": 2 }
+  "files.eol": "\n"
 }
 ```
 
-`"files.eol": "\n"` évite les fins de ligne Windows qui polluent Git.
-
-## Points de contrôle
-
-- [ ] `(.venv)` visible dans le terminal
-- [ ] `python --version` affiche 3.12+ dans ce terminal
-- [ ] VS Code indique `.venv` en bas à droite (interpréteur)
-
-## À toi de jouer
-
-1. Installe une dépendance de test (`pip install requests`), puis `pip list` : vérifie qu'elle apparaît.
-2. Désactive le venv (`deactivate`) et relance `pip list` : que remarques-tu ? Pourquoi est-ce utile ?
-
-## Commit
-
-Pas encore de dépôt Git : on le crée au chapitre suivant.
+- La première ligne dit à VS Code d'utiliser le Python du venv.
+- La deuxième évite que Windows ajoute des fins de ligne différentes de celles de Git (ça crée des « modifications » fantômes).

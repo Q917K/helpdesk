@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="col-md-5 mx-auto card card-body">
+  <h1 class="h4 mb-3">Créer un compte</h1>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button class="btn btn-primary">S'inscrire</button>
+  </form>
+</div>
+{% endblock %}

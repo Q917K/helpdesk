@@ -1,69 +1,81 @@
-# Cours : construire une app web Helpdesk avec Django, n8n et GitHub
+# Cours : construire une app web Helpdesk (Django + n8n + GitHub)
 
-Un cours pas à pas, chapitre par chapitre. Tu construis toi-même l'app : le cours donne uniquement le code dont tu as besoin à chaque étape, pas l'app complète.
+Ce cours t'apprend à construire **toi-même** une application de support client. À chaque étape, je t'explique d'abord **ce qu'on fait et pourquoi**, avec des mots simples. Le code vient **à la fin** de chaque chapitre, avec une explication de ce que fait chaque morceau.
 
-## Ce que tu auras à la fin
+> Si un mot te bloque (classe, migration, webhook…), regarde `annexe-glossaire.md` : tous les termes y sont expliqués simplement.
 
-Une application helpdesk où :
+## Ce que tu auras construit à la fin
 
-- des **utilisateurs** s'inscrivent, se connectent et ont un **rôle** (client, agent, admin)
-- les clients créent et suivent des **tickets**
-- une **FAQ** consultable et administrable
-- un **assistant IA** (agent n8n) répond dans un chat, s'appuie sur la FAQ, et peut **escalader en ticket**
-- le code est sur **GitHub**, testé automatiquement, prêt à déployer
+Un site web où :
 
-## Choix techniques (validés)
+- des personnes **créent un compte** et se connectent
+- un **client** peut envoyer une demande d'aide (un **ticket**) et suivre la réponse
+- un **agent** (membre du support) voit tous les tickets et y répond
+- une **FAQ** (liste de questions/réponses) est consultable
+- un **assistant IA** (construit avec n8n) répond aux questions dans un chat, et si l'IA ne sait pas, il propose de créer un ticket
+- tout est sur **GitHub**, testé automatiquement, et prêt à être mis en ligne
 
-| Sujet | Choix |
-|---|---|
-| Langage / framework | Python + **Django** |
-| Base de données | **SQLite** au début, puis **PostgreSQL** (chapitre 11) |
-| Agent IA | **n8n Cloud** maintenant, **n8n local (Docker)** dans ~2 mois (chapitre 14) |
-| Éditeur | VS Code (Windows, PowerShell) |
-| Versioning | Git + GitHub (branche par chapitre, Pull Request, CI) |
+## Les choix techniques (que tu as validés)
 
-## Prérequis
-
-- Bases de Python (fonctions, classes, dictionnaires)
-- Un peu de SQL (SELECT, INSERT, UPDATE, DELETE, JOIN)
-- Idéalement avoir vu le cours Django IBM (modèles, vues, templates, admin) : on le **réutilise**, sans tout réexpliquer
-
-## Plan
-
-| # | Chapitre | Tu apprends à… |
+| Sujet | Choix | Pourquoi |
 |---|---|---|
-| 01 | Environnement VS Code et Python | Installer, créer l'environnement virtuel, régler VS Code |
-| 02 | Git et GitHub | Dépôt, `.gitignore`, branches, Pull Request, secrets |
-| 03 | Projet Django et configuration | Structure du projet, apps, variables d'environnement |
-| 04 | Modèles et base de données | Concevoir les tables, migrations, lien avec le SQL |
-| 05 | Utilisateurs, authentification, rôles | Inscription, connexion, permissions |
-| 06 | Tickets | CRUD, filtrage par rôle, messages, statuts |
-| 07 | FAQ | Modèle, recherche, administration |
-| 08 | Agent n8n (Cloud) | Webhook, AI Agent, réponse structurée |
-| 09 | Relier Django à n8n | Service d'appel, sécurité, gestion d'erreurs |
-| 10 | Chat assistant et escalade | Interface chat, historique, créer un ticket depuis le chat |
-| 11 | Passer à PostgreSQL | Migrer SQLite → PostgreSQL |
-| 12 | Tests et intégration continue | Tests Django, mock de n8n, GitHub Actions |
-| 13 | Sécurité et déploiement | Réglages de production, secrets, hébergement |
-| 14 | Passer n8n en local | Docker, versionner les workflows, bascule sans casser l'app |
+| Langage et framework | Python + **Django** | Tu connais Python, et Django fournit déjà utilisateurs, base de données et page d'administration |
+| Base de données | **SQLite** au début, **PostgreSQL** plus tard | SQLite ne demande aucune installation ; PostgreSQL est plus solide pour la production |
+| Agent IA | **n8n Cloud** maintenant, **n8n local** dans ~2 mois | Tu l'utilises déjà ; l'app ne change pas quand tu bascules |
+| Éditeur | VS Code | Déjà installé |
+| Versioning | Git + GitHub | Historique, sauvegarde, travail propre |
 
-## Comment suivre chaque chapitre
+## Les chapitres
 
-Chaque chapitre contient : **Objectif**, **Concepts**, **Étapes**, **Points de contrôle** (comment vérifier que ça marche), **À toi de jouer** (exercices) et **Commit** (message à utiliser).
+| # | Chapitre | Statut |
+|---|---|---|
+| 01 | Environnement : Python, venv, VS Code | ✅ fait |
+| 02 | Git et GitHub | ✅ fait |
+| 03 | Projet Django et configuration | ✅ fait, **avec 4 erreurs à corriger** (voir chapitre 03) |
+| 04 | Les modèles : concevoir la base de données | à faire |
+| 05 | Utilisateurs et rôles : inscription, connexion | à faire |
+| 06 | Les tickets | à faire |
+| 07 | La FAQ | à faire |
+| 08 | L'agent n8n (Cloud) | à faire |
+| 09 | Relier Django à n8n | à faire |
+| 10 | Le chat et la création de ticket | à faire |
+| 11 | Passer à PostgreSQL | à faire |
+| 12 | Tests et GitHub Actions | à faire |
+| 13 | Sécurité et mise en ligne | à faire |
+| 14 | n8n en local (Docker) | à faire |
 
-Règle de travail : **une branche Git par chapitre** (`feature/ch05-auth`), un commit à chaque étape qui marche, puis une Pull Request vers `main`.
+## Comment travailler
 
-## Hypothèses que j'ai faites (à corriger si besoin)
+1. Lis tout le chapitre avant de coder : d'abord **« Ce qu'on va faire »**, puis **« Les notions »**.
+2. Fais les **étapes** dans l'ordre. Chaque étape dit *quoi* faire et *pourquoi*.
+3. Le **code** est tout en bas : copie-le seulement quand tu as compris à quoi il sert.
+4. Vérifie avec **« Comment savoir que ça marche »**.
+5. Fais un `commit` Git à la fin (le message est donné).
 
-- Tu travailles sous **Windows** avec PowerShell
-- Python **3.12 ou plus récent**, Django **5.x**
-- Le helpdesk est **interne ou client unique** (pas multi-entreprises)
-- L'agent n8n utilise un modèle de langage via un nœud de chat de n8n (OpenAI, Anthropic, etc.) ; le choix du modèle est libre
-- Les pages sont rendues par **templates Django** + Bootstrap, avec un peu de JavaScript pour le chat (pas de framework front)
+Règle d'or de Git : **une branche par chapitre**, puis tu fusionnes dans `main` quand le chapitre marche.
+
+## Où doit se trouver ton code (important)
+
+Ton code doit vivre **à un seul endroit**, séparé des cours :
+
+```
+E:\projets\helpdesk\          ← ton projet (dépôt Git) : manage.py, config/, apps…
+G:\cours-projet\              ← les cours (ces fichiers), hors du projet
+```
+
+D'après ce que je vois sur ton disque, ton code est actuellement dans `E:\projets\helpdesk\cours-projet\code-projet\`, **à l'intérieur** du dossier des cours. Je t'explique au chapitre 03 pourquoi c'est un problème et comment le déplacer en 2 commandes.
+
+## Hypothèses que j'ai faites (dis-moi si l'une est fausse)
+
+- Tu es sous **Windows**, avec **PowerShell** dans VS Code
+- Tu as **Python 3.14** et **Django 6.1** (c'est ce que montre ton `requirements.txt`) ; le code du cours reste valable
+- L'app est **pour une seule entreprise** (pas de plusieurs sociétés clientes dans la même base)
+- Les pages sont faites avec les **templates Django** et **Bootstrap**, avec un peu de JavaScript pour le chat
+- L'agent n8n utilise un modèle de langage de ton choix (OpenAI, Anthropic, etc.)
 
 ## Si tu bloques
 
-1. Lis le message d'erreur en entier (la dernière ligne dit souvent tout)
-2. Compare avec les points de contrôle du chapitre
-3. `git status` et `git diff` pour voir ce que tu as changé
-4. Reviens au dernier commit qui marchait : `git restore .` (attention, annule tes modifications non commitées)
+1. Lis **la dernière ligne** de l'erreur : elle dit presque toujours le vrai problème
+2. Compare avec « Comment savoir que ça marche » du chapitre
+3. `git status` te montre ce que tu as modifié ; `git diff` le détail
+4. Colle-moi l'erreur **complète** : je te dirai quelle ligne corriger

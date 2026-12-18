@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between mb-3">
+  <h1 class="h4">{% if user.is_agent %}Tous les tickets{% else %}Mes tickets{% endif %}</h1>
+  <a class="btn btn-primary" href="{% url 'ticket_create' %}">Nouveau ticket</a>
+</div>
+<table class="table bg-white">
+  <thead><tr><th>#</th><th>Titre</th><th>Statut</th><th>Priorité</th><th>Créé</th></tr></thead>
+  <tbody>
+  {% for t in tickets %}
+    <tr>
+      <td>{{ t.pk }}</td>
+      <td><a href="{% url 'ticket_detail' t.pk %}">{{ t.title }}</a></td>
+      <td>{{ t.get_status_display }}</td>
+      <td>{{ t.get_priority_display }}</td>
+      <td>{{ t.created_at|date:"d/m/Y H:i" }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5" class="text-muted">Aucun ticket.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

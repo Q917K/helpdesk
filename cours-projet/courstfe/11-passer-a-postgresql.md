@@ -1,24 +1,76 @@
 # Chapitre 11 : Passer à PostgreSQL
 
-## Objectif
+## Ce qu'on va faire (en mots simples)
 
-Remplacer SQLite par PostgreSQL **sans perdre tes données** ni changer le code de l'app, et en profiter pour améliorer la recherche FAQ.
+Jusqu'ici tu utilises **SQLite** : toute la base tient dans **un seul fichier** (`db.sqlite3`). C'est parfait pour apprendre, mais limité : peu adapté à plusieurs utilisateurs en même temps, et pas conçu pour un vrai serveur.
 
-## Concepts
+**PostgreSQL** est une vraie base de données serveur, robuste, très utilisée en production. On va :
 
-- Pourquoi quitter SQLite ? Peu de gestion de la **concurrence** (plusieurs utilisateurs en même temps), peu de fonctions avancées, pas adapté à un serveur de production.
-- Grâce à l'**ORM**, ton code ne change pas : seules les `DATABASES` changent. C'est exactement l'avantage vu au chapitre 2 du cours IBM.
-- Une **URL de base** (`postgres://user:mdp@hôte:port/base`) tient en une variable d'environnement.
+1. lancer PostgreSQL **dans Docker** (sans l'installer sur ton PC)
+2. dire à Django de l'utiliser
+3. **déplacer tes données** de SQLite vers PostgreSQL
+4. (optionnel) améliorer la recherche FAQ
+
+## Les notions
+
+### Docker, en une image
+**Docker** fait tourner un programme dans une **boîte isolée** (un *conteneur*). Au lieu d'installer PostgreSQL sur Windows, tu lances une boîte « PostgreSQL » toute prête, que tu peux détruire et refaire en une commande.
+
+- **Image** : le modèle de la boîte (ex. `postgres:16`)
+- **Conteneur** : la boîte en train de tourner
+- **Volume** : un espace **qui survit** à la destruction de la boîte (sans lui, tu perds les données)
+- **Docker Compose** : un fichier `docker-compose.yml` qui décrit les boîtes à lancer
+
+### L'URL de base de données
+Une seule ligne décrit la connexion :
+
+```
+postgres://utilisateur:motdepasse@serveur:port/nom_de_la_base
+```
+La bibliothèque `dj-database-url` la transforme en réglage Django. **Avantage** : tu changes de base en modifiant `.env`, pas le code.
+
+### Pourquoi garder SQLite en secours ?
+Si `DATABASE_URL` n'est pas défini, on retombe sur SQLite : les nouveaux venus peuvent lancer le projet sans Docker.
+
+### Déplacer les données
+- `dumpdata` : **exporte** la base en un fichier JSON
+- `loaddata` : **importe** ce fichier dans une autre base
 
 ## Étapes
 
+1. **Prérequis** : installer **Docker Desktop** (Windows) et le lancer.
+2. **Branche** : `git switch -c feature/ch11-postgres`
+3. **Exporter** les données SQLite (avant de changer de base !).
+4. **Créer `docker-compose.yml`** et lancer PostgreSQL.
+5. **Installer** `psycopg` (le « pilote » Python pour PostgreSQL) et `dj-database-url`.
+6. **Modifier `settings.py`** pour lire `DATABASE_URL`.
+7. **Créer les tables** dans PostgreSQL (`migrate`), puis **importer** les données.
+8. **Régénérer** `requirements.txt`, mettre à jour `.env.example`.
+
+## Comment savoir que ça marche
+
+- `docker compose ps` montre `db` en état `running`
+- `python manage.py migrate` se termine sans erreur
+- Tes tickets et FAQ sont toujours là, après import
+- Le fichier `db.sqlite3` n'est plus modifié quand tu utilises le site
+
+## À toi de jouer
+
+Arrête le conteneur (`docker compose down`), relance-le (`docker compose up -d`) : tes données doivent **toujours** être là, grâce au volume. Puis essaie `docker compose down -v` (le `-v` supprime le volume) et constate la perte. C'est ce qui arrive si on oublie le volume.
+
+## Le code
+
+### 1. Exporter les données (avant tout changement)
+
 ```powershell
-git switch -c feature/ch11-postgresql
+python manage.py dumpdata --natural-foreign --natural-primary `
+  -e contenttypes -e auth.permission -e admin.logentry -e sessions `
+  --indent 2 -o data.json
 ```
 
-### 1. Lancer PostgreSQL avec Docker
+*Explication :* on exclut les tables techniques que Django recrée tout seul. `-o data.json` écrit dans un fichier. **`data.json` contient de vraies données** : il est dans `.gitignore`, ne le commite pas.
 
-Installe Docker Desktop, puis crée `docker-compose.yml` à la racine :
+### 2. `docker-compose.yml` (à la racine)
 
 ```yaml
 services:
@@ -37,106 +89,84 @@ volumes:
   pgdata:
 ```
 
-```powershell
-docker compose up -d db
-docker compose ps          # le service doit être "running"
-```
+*Explication :* `image` = le modèle ; `environment` = nom de la base, utilisateur, mot de passe ; `ports` = « le port 5432 de ma boîte est accessible sur le port 5432 de mon PC » ; `volumes` = la **mémoire durable** des données. Le mot de passe est ici pour du **développement local uniquement**.
 
-### 2. Installer les pilotes
+Lancer :
 
 ```powershell
-pip install "psycopg[binary]" dj-database-url
-pip freeze > requirements.txt
+docker compose up -d
 ```
 
-### 3. Configurer la base par variable d'environnement (`settings.py`)
+### 3. Installer les bibliothèques
 
-Remplace le bloc `DATABASES` :
+```powershell
+python -m pip install "psycopg[binary]" dj-database-url
+python -m pip freeze | Out-File -Encoding utf8 requirements.txt
+```
+
+### 4. `.env`
+
+```env
+DATABASE_URL=postgres://helpdesk:change-moi@localhost:5432/helpdesk
+```
+
+### 5. `config/settings.py`
+
+Remplace le bloc `DATABASES` par :
 
 ```python
 import dj_database_url
 
 DATABASES = {
     "default": dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",   # valeur par défaut = SQLite
+        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
         conn_max_age=600,
     )
 }
 ```
 
-Tant que `DATABASE_URL` est absente, tu restes en SQLite : pratique pour les tests et la CI.
+*Explication :* `dj_database_url.config()` lit `DATABASE_URL`. S'il n'existe pas, il utilise SQLite (le `default`). `conn_max_age=600` garde les connexions ouvertes 10 minutes pour être plus rapide.
 
-### 4. Exporter les données de SQLite (avant de changer d'URL !)
-
-```powershell
-python manage.py dumpdata --natural-foreign --natural-primary -e contenttypes -e auth.Permission --indent 2 -o data.json
-```
-
-> Utilise `-o` plutôt que `>` : la redirection de PowerShell peut écrire le fichier dans le mauvais encodage et le casser.
-
-`data.json` contient des données réelles (emails, hachages de mots de passe) : il est déjà dans `.gitignore`. Ne le commite jamais.
-
-### 5. Basculer sur PostgreSQL
-
-Dans `.env` :
-
-```env
-DATABASE_URL=postgres://helpdesk:change-moi@localhost:5432/helpdesk
-```
+### 6. Créer les tables puis importer
 
 ```powershell
 python manage.py migrate
 python manage.py loaddata data.json
 ```
 
-`loaddata` recale automatiquement les séquences d'identifiants de PostgreSQL.
+*Si `loaddata` signale une erreur de doublon*, c'est que `migrate` a déjà créé certaines lignes ; relance en repartant d'une base vide (`docker compose down -v` puis `up -d` puis `migrate`).
 
-### 6. Vérifier
+### 7. (Optionnel) Meilleure recherche FAQ avec PostgreSQL
 
-```powershell
-python manage.py shell -c "from tickets.models import Ticket; print(Ticket.objects.count())"
-```
-
-Compare avec le nombre de tickets avant migration. Connecte-toi avec tes comptes existants : ils doivent fonctionner.
-
-### 7. Bonus : recherche plein texte pour la FAQ
-
-Dans `INSTALLED_APPS`, ajoute `"django.contrib.postgres"`. Puis dans `faq/services.py`, version PostgreSQL de `search_faq` :
+Ajoute `"django.contrib.postgres"` à `INSTALLED_APPS`, puis dans `faq/services.py` :
 
 ```python
-from django.contrib.postgres.search import SearchVector, SearchQuery, SearchRank
+from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
 from django.db import connection
 
-def search_faq(query: str, limit: int = 5):
-    qs = FAQEntry.objects.filter(is_published=True)
+
+def search_faq(query, limit=5):
+    entries = FAQEntry.objects.filter(is_published=True)
+    query = (query or "").strip()
+    if not query:
+        return entries[:limit]
     if connection.vendor != "postgresql":
-        return _search_simple(qs, query, limit)        # l'ancienne version du chapitre 07
-    vector = SearchVector("question", weight="A", config="french") + \
-             SearchVector("answer", weight="B", config="french")
+        ...  # garde ta recherche simple actuelle
+    vector = SearchVector("question", weight="A", config="french") + SearchVector("answer", weight="B", config="french")
     sq = SearchQuery(query, config="french")
-    return (qs.annotate(rank=SearchRank(vector, sq))
-              .filter(rank__gt=0.01).order_by("-rank")[:limit])
+    return (
+        entries.annotate(rank=SearchRank(vector, sq))
+        .filter(rank__gt=0.01)
+        .order_by("-rank")[:limit]
+    )
 ```
 
-Renomme l'ancienne fonction `_search_simple(qs, query, limit)`. Le **stemming** français gère « oublié / oublier », et le classement trie par pertinence. Tu gardes un repli pour SQLite.
-
-## Points de contrôle
-
-- [ ] `docker compose ps` : `db` tourne
-- [ ] `python manage.py dbshell` ouvre `psql` (ou vérifie avec ton client SQL de VS Code)
-- [ ] Tes tickets, utilisateurs et FAQ sont présents
-- [ ] La recherche FAQ trouve « oublié » pour une entrée contenant « oublier »
-
-## À toi de jouer
-
-1. Dans `psql` : `\dt` pour lister les tables, puis écris la requête SQL du chapitre 04 (tickets ouverts avec auteur) et compare avec SQLite.
-2. Ajoute un **index** sur `Ticket.status` (`db_index=True`), génère la migration, et lis le SQL avec `sqlmigrate`.
-3. Fais une sauvegarde : `docker compose exec db pg_dump -U helpdesk helpdesk > sauvegarde.sql` (puis réfléchis : où la stocker, et qui y a accès ?).
+*Explication :* la **recherche plein texte** comprend les mots de la langue (pluriels, conjugaisons en français). `weight="A"` : un mot trouvé dans la **question** compte plus que dans la réponse. `SearchRank` donne un **score** de pertinence. La partie `...` signifie : garde ici ton code du chapitre 07 pour le cas SQLite.
 
 ## Commit
 
+```powershell
+git add docker-compose.yml requirements.txt .env.example config/settings.py faq/services.py
+git commit -m "feat: PostgreSQL via Docker et DATABASE_URL"
+git push -u origin feature/ch11-postgres
 ```
-feat: migration vers PostgreSQL via DATABASE_URL et recherche FAQ plein texte
-```
-
-Ajoute aussi `DATABASE_URL=` (vide) dans `.env.example`.
