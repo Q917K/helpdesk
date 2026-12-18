@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h4">#{{ ticket.pk }} {{ ticket.title }}</h1>
+<p class="text-muted">
+  Par {{ ticket.author.username }} · {{ ticket.get_status_display }} · {{ ticket.get_priority_display }}
+</p>
+<div class="card card-body mb-3">{{ ticket.description|linebreaks }}</div>
+
+{% if user.is_agent %}
+<form method="post" action="{% url 'ticket_change_status' ticket.pk %}" class="mb-3 d-flex gap-2">
+  {% csrf_token %}
+  <select name="status" class="form-select w-auto">
+    <option value="open">Ouvert</option>
+    <option value="in_progress">En cours</option>
+    <option value="closed">Fermé</option>
+  </select>
+  <button class="btn btn-outline-primary">Changer le statut</button>
+</form>
+{% endif %}
+
+<h2 class="h5">Discussion</h2>
+{% for m in ticket.messages.all %}
+  <div class="card card-body mb-2">
+    <strong>{{ m.author.username }}</strong>
+    <small class="text-muted">{{ m.created_at|date:"d/m/Y H:i" }}</small>
+    {{ m.body|linebreaks }}
+  </div>
+{% endfor %}
+
+<form method="post" action="{% url 'ticket_add_message' ticket.pk %}">
+  {% csrf_token %}
+  {{ message_form.as_p }}
+  <button class="btn btn-primary">Répondre</button>
+</form>
+{% endblock %}
